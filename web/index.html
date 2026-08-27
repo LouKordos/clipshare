@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clipshare</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: Canvas; color: CanvasText; }
+    main { width: min(1100px, calc(100% - 24px)); margin: 18px auto 40px; }
+    header, .toolbar, .attachments-header, .file-row, .status-row {
+      display: flex; align-items: center; gap: 10px;
+    }
+    header { justify-content: space-between; margin-bottom: 10px; }
+    h1 { margin: 0; font-size: 1.1rem; }
+    button, .file-picker {
+      border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+      border-radius: 7px;
+      background: color-mix(in srgb, Canvas 92%, CanvasText 8%);
+      color: CanvasText;
+      padding: 7px 11px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover, .file-picker:hover { background: color-mix(in srgb, Canvas 86%, CanvasText 14%); }
+    button:disabled { cursor: default; opacity: .5; }
+    .status-row { font-size: .9rem; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #888; }
+    .dot.connected { background: #2aa745; }
+    .dot.disconnected { background: #d44; }
+    .toolbar { justify-content: flex-end; margin-bottom: 8px; }
+    textarea {
+      display: block;
+      width: 100%;
+      min-height: 58vh;
+      resize: vertical;
+      border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+      border-radius: 8px;
+      padding: 14px;
+      background: Canvas;
+      color: CanvasText;
+      font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      tab-size: 4;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    textarea:focus { outline: 2px solid color-mix(in srgb, Highlight 55%, transparent); outline-offset: 1px; }
+    section { margin-top: 22px; }
+    .attachments-header { justify-content: space-between; margin-bottom: 8px; }
+    h2 { margin: 0; font-size: 1rem; }
+    #fileInput { display: none; }
+    #dropZone {
+      border: 1px dashed color-mix(in srgb, CanvasText 35%, transparent);
+      border-radius: 8px;
+      padding: 18px;
+      text-align: center;
+      margin-bottom: 10px;
+      transition: background .1s ease;
+    }
+    #dropZone.dragging { background: color-mix(in srgb, Highlight 12%, Canvas); }
+    #files { border-top: 1px solid color-mix(in srgb, CanvasText 18%, transparent); }
+    .file-row {
+      min-height: 43px;
+      border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+    }
+    .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-size { width: 90px; text-align: right; opacity: .7; font-variant-numeric: tabular-nums; }
+    .file-actions { display: flex; gap: 6px; }
+    .file-actions a { color: LinkText; text-decoration: none; padding: 7px; }
+    .danger { color: #d33; }
+    #message { min-height: 1.2em; margin-top: 8px; font-size: .9rem; opacity: .8; }
+    @media (max-width: 600px) {
+      main { width: min(100% - 16px, 1100px); margin-top: 10px; }
+      textarea { min-height: 52vh; }
+      .file-size { display: none; }
+      .toolbar { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Clipshare</h1>
+    <div class="status-row"><span id="statusDot" class="dot"></span><span id="statusText">Connecting…</span></div>
+  </header>
+
+  <div class="toolbar">
+    <button id="pasteButton" type="button">Paste</button>
+    <button id="copyButton" type="button">Copy all</button>
+    <button id="clearButton" type="button">Clear</button>
+  </div>
+
+  <textarea id="sharedText" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Shared plain text…"></textarea>
+  <div id="message" role="status" aria-live="polite"></div>
+
+  <section>
+    <div class="attachments-header">
+      <h2>Attachments</h2>
+      <label class="file-picker" for="fileInput">Choose files</label>
+      <input id="fileInput" type="file" multiple>
+    </div>
+    <div id="dropZone">Drop files here, or paste an image/file anywhere on this page.</div>
+    <div id="files"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  const sharedText = document.getElementById("sharedText");
+  const statusDot = document.getElementById("statusDot");
+  const statusText = document.getElementById("statusText");
+  const message = document.getElementById("message");
+  const filesElement = document.getElementById("files");
+  const fileInput = document.getElementById("fileInput");
+  const dropZone = document.getElementById("dropZone");
+  const copyButton = document.getElementById("copyButton");
+  const pasteButton = document.getElementById("pasteButton");
+  const clearButton = document.getElementById("clearButton");
+
+  const clientId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+  let debounceTimer = null;
+  let saveInFlight = false;
+  let saveQueued = false;
+  let lastSavedText = "";
+
+  function relativeUrl(path) {
+    const base = new URL("./", window.location.href);
+    return new URL(path, base).toString();
+  }
+
+  function setMessage(text) {
+    message.textContent = text;
+  }
+
+  function setConnection(connected) {
+    statusDot.className = `dot ${connected ? "connected" : "disconnected"}`;
+    statusText.textContent = connected ? "Connected" : "Disconnected — reconnecting";
+  }
+
+  function queueSave() {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      saveQueued = true;
+      void drainSaves();
+    }, 180);
+  }
+
+  async function drainSaves() {
+    if (saveInFlight || !saveQueued) return;
+    saveQueued = false;
+    const textToSave = sharedText.value;
+    if (textToSave === lastSavedText) return;
+
+    saveInFlight = true;
+    try {
+      const response = await fetch(relativeUrl("api/text"), {
+        method: "PUT",
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "X-Clipshare-Request": "1",
+          "X-Clipshare-Client": clientId
+        },
+        body: textToSave
+      });
+      if (!response.ok) throw new Error((await response.text()).trim() || `HTTP ${response.status}`);
+      lastSavedText = textToSave;
+      setMessage("");
+    } catch (error) {
+      setMessage(`Could not save text: ${error.message}`);
+      saveQueued = true;
+    } finally {
+      saveInFlight = false;
+      if (saveQueued) void drainSaves();
+    }
+  }
+
+  sharedText.addEventListener("input", queueSave);
+
+  const eventSource = new EventSource(relativeUrl("api/events"));
+  eventSource.addEventListener("open", () => setConnection(true));
+  eventSource.addEventListener("error", () => setConnection(false));
+  eventSource.addEventListener("text", event => {
+    const update = JSON.parse(event.data);
+    if (update.clientId === clientId) return;
+
+    const hadFocus = document.activeElement === sharedText;
+    const selectionStart = sharedText.selectionStart;
+    const selectionEnd = sharedText.selectionEnd;
+    sharedText.value = update.text ?? "";
+    lastSavedText = sharedText.value;
+
+    if (hadFocus) {
+      sharedText.focus();
+      const length = sharedText.value.length;
+      sharedText.setSelectionRange(Math.min(selectionStart, length), Math.min(selectionEnd, length));
+    }
+  });
+  eventSource.addEventListener("files", () => void refreshFiles());
+
+  async function refreshFiles() {
+    try {
+      const response = await fetch(relativeUrl("api/files"), { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const files = await response.json();
+      files.sort((a, b) => new Date(b.modified) - new Date(a.modified));
+      renderFiles(files);
+    } catch (error) {
+      setMessage(`Could not list attachments: ${error.message}`);
+    }
+  }
+
+  function renderFiles(files) {
+    filesElement.replaceChildren();
+    if (files.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "file-row";
+      empty.textContent = "No attachments";
+      filesElement.appendChild(empty);
+      return;
+    }
+
+    for (const file of files) {
+      const row = document.createElement("div");
+      row.className = "file-row";
+
+      const name = document.createElement("div");
+      name.className = "file-name";
+      name.textContent = file.name;
+      name.title = file.name;
+
+      const size = document.createElement("div");
+      size.className = "file-size";
+      size.textContent = formatBytes(file.size);
+
+      const actions = document.createElement("div");
+      actions.className = "file-actions";
+
+      const download = document.createElement("a");
+      download.href = relativeUrl(`files/${encodeURIComponent(file.name)}`);
+      download.textContent = "Download";
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "danger";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", () => void deleteFile(file.name));
+
+      actions.append(download, remove);
+      row.append(name, size, actions);
+      filesElement.appendChild(row);
+    }
+  }
+
+  async function uploadFiles(files) {
+    if (!files || files.length === 0) return;
+    const form = new FormData();
+    for (const file of files) form.append("files", file, file.name || clipboardFilename(file.type));
+
+    setMessage(`Uploading ${files.length} file${files.length === 1 ? "" : "s"}…`);
+    try {
+      const response = await fetch(relativeUrl("api/files"), {
+        method: "POST",
+        headers: { "X-Clipshare-Request": "1" },
+        body: form
+      });
+      if (!response.ok) throw new Error((await response.text()).trim() || `HTTP ${response.status}`);
+      setMessage("");
+      await refreshFiles();
+    } catch (error) {
+      setMessage(`Upload failed: ${error.message}`);
+    }
+  }
+
+  async function deleteFile(name) {
+    try {
+      const response = await fetch(relativeUrl(`api/files/${encodeURIComponent(name)}`), {
+        method: "DELETE",
+        headers: { "X-Clipshare-Request": "1" }
+      });
+      if (!response.ok) throw new Error((await response.text()).trim() || `HTTP ${response.status}`);
+      await refreshFiles();
+    } catch (error) {
+      setMessage(`Delete failed: ${error.message}`);
+    }
+  }
+
+  fileInput.addEventListener("change", () => {
+    void uploadFiles(fileInput.files);
+    fileInput.value = "";
+  });
+
+  for (const eventName of ["dragenter", "dragover"]) {
+    dropZone.addEventListener(eventName, event => {
+      event.preventDefault();
+      dropZone.classList.add("dragging");
+    });
+  }
+  for (const eventName of ["dragleave", "drop"]) {
+    dropZone.addEventListener(eventName, event => {
+      event.preventDefault();
+      dropZone.classList.remove("dragging");
+    });
+  }
+  dropZone.addEventListener("drop", event => void uploadFiles(event.dataTransfer.files));
+
+  document.addEventListener("paste", event => {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void uploadFiles(files);
+  });
+
+  copyButton.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(sharedText.value);
+      setMessage("Copied.");
+    } catch {
+      sharedText.focus();
+      sharedText.select();
+      setMessage("Clipboard access was blocked; text selected instead.");
+    }
+  });
+
+  pasteButton.addEventListener("click", async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      sharedText.value = text;
+      queueSave();
+      sharedText.focus();
+      setMessage("");
+    } catch (error) {
+      setMessage(`Clipboard read was blocked: ${error.message}`);
+    }
+  });
+
+  clearButton.addEventListener("click", () => {
+    sharedText.value = "";
+    queueSave();
+    sharedText.focus();
+  });
+
+  function clipboardFilename(type) {
+    const extension = type === "image/jpeg" ? "jpg" : type === "image/webp" ? "webp" : "png";
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    return `clipboard-${stamp}.${extension}`;
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ["KiB", "MiB", "GiB", "TiB"];
+    let value = bytes;
+    let unit = -1;
+    do {
+      value /= 1024;
+      unit++;
+    } while (value >= 1024 && unit < units.length - 1);
+    return `${value.toFixed(value >= 10 ? 1 : 2)} ${units[unit]}`;
+  }
+
+})();
+</script>
+</body>
+</html>
