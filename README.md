@@ -39,8 +39,8 @@ Defaults:
 ```text
 listen:       127.0.0.1:3210
 data:         ./clipshare-data
-max text:     16 MiB
-max upload:   1 GiB per request
+max text:     128 MiB
+max upload:   16 GiB per request
 ```
 
 The data directory is created automatically:
@@ -59,12 +59,12 @@ Options:
 -data-dir string
       directory for persisted text and attachments (default "./clipshare-data")
 -max-text string
-      maximum shared text size, e.g. 16M or 0 for unlimited (default "16M")
+      maximum shared text size, e.g. 128M or 0 for unlimited (default "128M")
 -max-upload string
-      maximum size per upload request, e.g. 1G or 0 for unlimited (default "1G")
+      maximum size per upload request, e.g. 16G or 0 for unlimited (default "16G")
 ```
 
-Size suffixes `K`, `M`, `G`, and `T` use powers of 1024.
+Size suffixes `K`, `M`, `G`, and `T` use powers of 1024. `max upload` applies to the combined file content in one upload request; selecting multiple files uploads them together. Both limits can be overridden at runtime, and `0` disables the corresponding application-level limit.
 
 ## Tailscale
 
@@ -84,7 +84,7 @@ You can instead run Clipshare on any other always-on machine connected to the sa
 
 Text changes are debounced briefly and sent as the complete text buffer. The server persists them atomically and broadcasts the newest buffer to connected browsers. This intentionally uses last-write-wins semantics rather than CRDT/Google-Docs-style collaborative editing.
 
-Files can be selected, dragged into the page, or pasted from the clipboard. Uploaded files are streamed directly to disk. Duplicate filenames become `name (2).ext`, `name (3).ext`, and so on.
+Files can be selected, dragged into the page, or pasted from the clipboard. Uploaded files are streamed directly to disk. The UI shows aggregate upload progress (percentage and transferred/total bytes) for the current upload request. Duplicate filenames become `name (2).ext`, `name (3).ext`, and so on.
 
 ## Test
 

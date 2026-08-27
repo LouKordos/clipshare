@@ -73,6 +73,8 @@
     .file-actions a { color: LinkText; text-decoration: none; padding: 7px; }
     .danger { color: #d33; }
     #message { min-height: 1.2em; margin-top: 8px; font-size: .9rem; opacity: .8; }
+    #uploadProgress { width: 100%; height: 10px; margin-top: 7px; }
+    #uploadProgress[hidden] { display: none; }
     @media (max-width: 600px) {
       main { width: min(100% - 16px, 1100px); margin-top: 10px; }
       textarea { min-height: 52vh; }
@@ -96,6 +98,7 @@
 
   <textarea id="sharedText" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Shared plain text…"></textarea>
   <div id="message" role="status" aria-live="polite"></div>
+  <progress id="uploadProgress" max="1" value="0" hidden></progress>
 
   <section>
     <div class="attachments-header">
@@ -116,6 +119,7 @@
   const statusDot = document.getElementById("statusDot");
   const statusText = document.getElementById("statusText");
   const message = document.getElementById("message");
+  const uploadProgress = document.getElementById("uploadProgress");
   const filesElement = document.getElementById("files");
   const fileInput = document.getElementById("fileInput");
   const dropZone = document.getElementById("dropZone");
@@ -257,24 +261,55 @@
     }
   }
 
-  async function uploadFiles(files) {
+  function uploadFiles(files) {
     if (!files || files.length === 0) return;
     const form = new FormData();
     for (const file of files) form.append("files", file, file.name || clipboardFilename(file.type));
 
-    setMessage(`Uploading ${files.length} file${files.length === 1 ? "" : "s"}…`);
-    try {
-      const response = await fetch(relativeUrl("api/files"), {
-        method: "POST",
-        headers: { "X-Clipshare-Request": "1" },
-        body: form
-      });
-      if (!response.ok) throw new Error((await response.text()).trim() || `HTTP ${response.status}`);
+    const fileCount = files.length;
+    const request = new XMLHttpRequest();
+    const uploadingLabel = `Uploading ${fileCount} file${fileCount === 1 ? "" : "s"}`;
+
+    uploadProgress.hidden = false;
+    uploadProgress.max = 1;
+    uploadProgress.value = 0;
+    setMessage(`${uploadingLabel}…`);
+
+    request.upload.addEventListener("progress", event => {
+      if (!event.lengthComputable || event.total <= 0) {
+        setMessage(`${uploadingLabel}… ${formatBytes(event.loaded)} sent`);
+        return;
+      }
+      uploadProgress.max = event.total;
+      uploadProgress.value = event.loaded;
+      const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
+      setMessage(`${uploadingLabel} — ${percent}% (${formatBytes(event.loaded)} / ${formatBytes(event.total)})`);
+    });
+
+    request.addEventListener("load", () => {
+      uploadProgress.hidden = true;
+      if (request.status < 200 || request.status >= 300) {
+        const detail = request.responseText.trim() || `HTTP ${request.status}`;
+        setMessage(`Upload failed: ${detail}`);
+        return;
+      }
       setMessage("");
-      await refreshFiles();
-    } catch (error) {
-      setMessage(`Upload failed: ${error.message}`);
-    }
+      void refreshFiles();
+    });
+
+    request.addEventListener("error", () => {
+      uploadProgress.hidden = true;
+      setMessage("Upload failed: network error");
+    });
+
+    request.addEventListener("abort", () => {
+      uploadProgress.hidden = true;
+      setMessage("Upload aborted.");
+    });
+
+    request.open("POST", relativeUrl("api/files"), true);
+    request.setRequestHeader("X-Clipshare-Request", "1");
+    request.send(form);
   }
 
   async function deleteFile(name) {

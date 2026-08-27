@@ -23,6 +23,8 @@ import (
 const (
 	requestHeaderName  = "X-Clipshare-Request"
 	requestHeaderValue = "1"
+	defaultMaxText     = "128M"
+	defaultMaxUpload   = "16G"
 )
 
 //go:embed web/index.html
@@ -121,8 +123,8 @@ type fileInfo struct {
 func main() {
 	listen := flag.String("listen", "127.0.0.1:3210", "address to listen on")
 	dataDir := flag.String("data-dir", "./clipshare-data", "directory for persisted text and attachments")
-	maxText := flag.String("max-text", "16M", "maximum shared text size, e.g. 16M or 0 for unlimited")
-	maxUpload := flag.String("max-upload", "1G", "maximum size per upload request, e.g. 1G or 0 for unlimited")
+	maxText := flag.String("max-text", defaultMaxText, "maximum shared text size, e.g. 128M or 0 for unlimited")
+	maxUpload := flag.String("max-upload", defaultMaxUpload, "maximum size per upload request, e.g. 16G or 0 for unlimited")
 	flag.Parse()
 
 	maxTextBytes, err := parseByteSize(*maxText)

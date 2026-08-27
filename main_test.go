@@ -250,3 +250,29 @@ func TestOversizedMultiFileUploadRollsBackEarlierFiles(t *testing.T) {
 		t.Fatalf("failed upload left %d files behind", len(entries))
 	}
 }
+
+func TestDefaultLimitsAreLargeEnoughForClipboardUse(t *testing.T) {
+	if defaultMaxText != "128M" {
+		t.Fatalf("defaultMaxText=%q want %q", defaultMaxText, "128M")
+	}
+	if defaultMaxUpload != "16G" {
+		t.Fatalf("defaultMaxUpload=%q want %q", defaultMaxUpload, "16G")
+	}
+}
+
+func TestEmbeddedUIIncludesUploadProgress(t *testing.T) {
+	data, err := webFiles.ReadFile("web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(data)
+	for _, required := range []string{
+		`id="uploadProgress"`,
+		`new XMLHttpRequest()`,
+		`request.upload.addEventListener("progress"`,
+	} {
+		if !strings.Contains(page, required) {
+			t.Fatalf("embedded UI missing %q", required)
+		}
+	}
+}
